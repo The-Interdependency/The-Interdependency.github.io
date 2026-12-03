@@ -14,7 +14,9 @@ const sections = {
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const display = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-const pre = value => '<pre>' + escape(display(value)) + '</pre>';
+// Quotes are ordinary characters in HTML text. Attribute values still use the full escaper.
+const escapeText = value => String(value ?? '').replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
+const pre = text => '<pre>' + escapeText(text) + '</pre>';
 const link = (url, name) => '<a href="' + escape(url) + '">' + escape(name) + '</a>';
 const bytes = value => Buffer.byteLength(value);
 
@@ -48,41 +50,122 @@ function sourceLink(repo, head, record) {
   return link(route, file + (Number.isSafeInteger(line) && line > 0 ? ' · line ' + line : ''));
 }
 
-async function recordHtml(dir, item, section, record, number) {
+// Only literal, equal definitions are shared. Record-local source properties extend
+// fields.source; addressBase explicitly identifies the two shortened address fields.
+// A record without a matching definition always retains its full literal addresses.
+function splitProvenance(metadata) {
+  const local = { ...metadata };
+  const shared = {};
+  for (const key of ['convention', 'extraction', 'origin', 'standing', 'projection']) {
+    if (Object.hasOwn(local, key)) {
+      shared[key] = local[key];
+      delete local[key];
+    }
+  }
+  if (local.source && typeof local.source === 'object' && !Array.isArray(local.source)) {
+    const { location, ...fixed } = local.source;
+    if (Object.keys(fixed).length) {
+      shared.source = fixed;
+      local.source = Object.hasOwn(local.source, 'location') ? { location } : {};
+    }
+  }
+  const definition = { fields: shared };
+  const address = local.address;
+  const subjectAddress = local.subject?.address;
+  if (typeof address === 'string' && address.startsWith('msdmd://') && typeof subjectAddress === 'string') {
+    const delimiter = address.indexOf('#');
+    const base = address.slice(0, delimiter);
+    if (delimiter > 0 && subjectAddress.startsWith(base + '#')) {
+      definition.addressBase = base;
+      local.address = address.slice(delimiter);
+      local.subject = { ...local.subject, address: subjectAddress.slice(delimiter) };
+    }
+  }
+  return { local, definition };
+}
+
+function valueAndMetadata(section, record) {
+  if (section === 'facts' && record.native && Object.hasOwn(record.native, 'value')) {
+    const { native, ...rest } = record;
+    const { value, ...nativeMeta } = native;
+    return { value, metadata: { ...rest, native: nativeMeta } };
+  }
+  if (section === 'declarations') {
+    const { fields, ...metadata } = record;
+    return { value: fields, metadata };
+  }
+  return { value: record };
+}
+
+function sharedProvenance(records, section) {
+  const repeated = new Map();
+  if (section !== 'facts' && section !== 'declarations') return repeated;
+  for (const record of records) {
+    const { metadata } = valueAndMetadata(section, record);
+    if (!metadata) continue;
+    const json = JSON.stringify(splitProvenance(metadata).definition);
+    // Small records cost less to keep inline than to give their own file and links.
+    if (bytes(json) < 160) continue;
+    const entry = repeated.get(json);
+    if (entry) entry.count++;
+    else repeated.set(json, { count: 1 });
+  }
+  let number = 0;
+  for (const [json, entry] of repeated) {
+    if (entry.count < 2) repeated.delete(json);
+    else entry.file = 'shared-' + (++number) + '.json';
+  }
+  return repeated;
+}
+
+const details = body => '<details><summary>Record provenance</summary>' + body + '</details>';
+const legacyPre = text => '<pre>' + escape(text) + '</pre>';
+
+async function recordHtml(dir, item, section, record, number, shared) {
   const label = String(recordLabel(record, section) || sections[section] || 'Record');
   const fileLink = sourceLink(item.name, item.headSha, record);
   const badges = [record?.kind, record?.block, record?.standing].filter(v => v && v !== label).map(escape).join(' · ');
-  let value = record;
-  let metadata;
-  if (section === 'facts') {
-    const { native, ...rest } = record;
-    if (native && Object.hasOwn(native, 'value')) {
-      value = native.value;
-      const { value: _value, ...nativeMeta } = native;
-      metadata = { ...rest, native: nativeMeta };
+  const open = '<article id="r-' + number + '" class="metadata-record"><h2>' + escape(label.slice(0, 300)) + '</h2>'
+    + (badges ? '<p>' + badges + '</p>' : '') + (fileLink ? '<p>Source · ' + fileLink + '</p>' : '');
+  const { value, metadata } = valueAndMetadata(section, record);
+
+  // Page numbers, #r-N anchors and oversized record URLs have already been published.
+  // Size the original presentation to keep those URLs unchanged at the same input.
+  const readable = display(value);
+  const oldBody = legacyPre(readable) + (metadata ? details(legacyPre(display(metadata))) : '');
+  let pageWeight = bytes(oldBody);
+  let body;
+  if (pageWeight > RECORD_BYTES) {
+    const file = 'record-' + number + '.json';
+    const json = JSON.stringify(record);
+    await writeFile(path.join(dir, file), json + '\n');
+    const preview = String(readable ?? '').slice(0, 800);
+    const complete = size => '<p>' + link('../' + file, 'Open complete record (' + Math.ceil(size / 1024) + ' KiB)') + '</p>';
+    body = '<p>Value preview</p>' + pre(preview) + complete(bytes(json));
+    pageWeight = bytes('<p>Value preview</p>' + legacyPre(preview) + complete(bytes(JSON.stringify(record, null, 2))));
+  } else {
+    // Native values stay directly readable. For other records compact JSON retains every field.
+    const visibleValue = (metadata || typeof value === 'string') ? readable : JSON.stringify(value);
+    body = pre(visibleValue);
+    if (metadata) {
+      const split = splitProvenance(metadata);
+      const entry = shared.get(JSON.stringify(split.definition));
+      const recordFields = entry ? split.local : metadata;
+      const sharedLink = entry ? link('../' + entry.file, 'Shared provenance (JSON)') : '';
+      body += details(pre(JSON.stringify(recordFields)) + sharedLink);
     }
-  } else if (section === 'declarations') {
-    const { fields, ...rest } = record;
-    value = fields; metadata = rest;
   }
-  let content = pre(value);
-  let provenance = metadata ? '<details><summary>Record provenance</summary>' + pre(metadata) + '</details>' : '';
-  if (bytes(content) + bytes(provenance) > RECORD_BYTES) {
-    const json = JSON.stringify(record, null, 2);
-    await writeFile(path.join(dir, 'record-' + number + '.json'), json + '\n');
-    content = '<p>Value preview</p>' + pre(String(display(value) ?? '').slice(0, 800))
-      + '<p>' + link('../record-' + number + '.json', 'Open complete record (' + Math.ceil(bytes(json) / 1024) + ' KiB)') + '</p>';
-    provenance = '';
-  }
-  return '<article id="r-' + number + '" class="metadata-record"><h2>' + escape(label.slice(0, 300)) + '</h2>'
-    + (badges ? '<p>' + badges + '</p>' : '') + (fileLink ? '<p>Source · ' + fileLink + '</p>' : '')
-    + content + provenance + '</article>';
+  return { html: open + body + '</article>', pageWeight: bytes(open + '</article>') + pageWeight };
 }
 
 async function writeSection(dir, route, item, key, records, crumbs) {
   const name = sections[key] || 'Collection details';
   const sectionDir = path.join(dir, key);
   await mkdir(sectionDir, { recursive: true });
+  const shared = sharedProvenance(records, key);
+  for (const [json, entry] of shared) {
+    await writeFile(path.join(sectionDir, entry.file), json + '\n');
+  }
   const groups = new Map();
   records.forEach((record, index) => {
     const file = sourceFile(record, key);
@@ -96,13 +179,13 @@ async function writeSection(dir, route, item, key, records, crumbs) {
   for (const [file, group] of ordered) {
     for (let i = 0; i < group.length; i++) {
       const { record, number } = group[i];
-      const html = await recordHtml(sectionDir, item, key, record, number);
-      if (!current || current.rows.length >= 24 || size + bytes(html) > PAGE_BYTES) {
+      const { html, pageWeight } = await recordHtml(sectionDir, item, key, record, number, shared);
+      if (!current || current.rows.length >= 24 || size + pageWeight > PAGE_BYTES) {
         current = { rows: [], first: recordLabel(record, key) || name };
         pages.push(current); size = 0;
       }
       if (file && i === 0) files.push([file, pages.length + '/#r-' + number, group.length]);
-      current.rows.push(html); size += bytes(html);
+      current.rows.push(html); size += pageWeight;
     }
   }
   const listing = files.length ? files.map(([file, href, count]) => '<li>' + link(href, file) + ' <small>(' + count + ')</small></li>')
@@ -123,7 +206,8 @@ async function writeSection(dir, route, item, key, records, crumbs) {
       i > 0 && link('../' + i + '/', 'Previous'), link('../', 'Index'),
       i + 1 < pages.length && link('../' + (i + 2) + '/', 'Next')
     ].filter(Boolean).join(' · ') + '</nav>';
-    const body = '<p>Page ' + (i + 1) + ' of ' + pages.length + ' · ' + countLabel + '</p>' + nav + page.rows.join('') + nav;
+    const guide = shared.size ? '<details><summary>Reading shared provenance</summary><p>Combine the properties in <code>fields</code> with this record’s fields, including those inside <code>source</code>. When the linked JSON supplies <code>addressBase</code>, add it before the fragments in <code>address</code> and <code>subject.address</code> to read their full identifiers.</p></details>' : '';
+    const body = '<p>Page ' + (i + 1) + ' of ' + pages.length + ' · ' + countLabel + '</p>' + guide + nav + page.rows.join('') + nav;
     const pageDir = path.join(sectionDir, String(i + 1));
     await mkdir(pageDir);
     await writeFile(path.join(pageDir, 'index.html'), shell(name, [...crumbs, link('../', name)], body));
