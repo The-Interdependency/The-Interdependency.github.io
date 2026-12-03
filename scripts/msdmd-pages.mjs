@@ -50,8 +50,9 @@ function sourceLink(repo, head, record) {
   return link(route, file + (Number.isSafeInteger(line) && line > 0 ? ' · line ' + line : ''));
 }
 
-// A shared JSON file contains literal properties of the source record. Record-local
-// source properties (including location) extend its source object; no other keys overlap.
+// Only literal, equal definitions are shared. Record-local source properties extend
+// fields.source; addressBase explicitly identifies the two shortened address fields.
+// A record without a matching definition always retains its full literal addresses.
 function splitProvenance(metadata) {
   const local = { ...metadata };
   const shared = {};
@@ -103,7 +104,8 @@ function sharedProvenance(records, section) {
     const { metadata } = valueAndMetadata(section, record);
     if (!metadata) continue;
     const json = JSON.stringify(splitProvenance(metadata).definition);
-    if (json.length < 160) continue;
+    // Small records cost less to keep inline than to give their own file and links.
+    if (bytes(json) < 160) continue;
     const entry = repeated.get(json);
     if (entry) entry.count++;
     else repeated.set(json, { count: 1 });
@@ -143,7 +145,8 @@ async function recordHtml(dir, item, section, record, number, shared) {
     pageWeight = bytes('<p>Value preview</p>' + legacyPre(preview) + complete(bytes(JSON.stringify(record, null, 2))));
   } else {
     // Native values stay directly readable. For other records compact JSON retains every field.
-    body = pre(metadata || typeof value === 'string' ? readable : JSON.stringify(value));
+    const visibleValue = (metadata || typeof value === 'string') ? readable : JSON.stringify(value);
+    body = pre(visibleValue);
     if (metadata) {
       const split = splitProvenance(metadata);
       const entry = shared.get(JSON.stringify(split.definition));
@@ -203,7 +206,7 @@ async function writeSection(dir, route, item, key, records, crumbs) {
       i > 0 && link('../' + i + '/', 'Previous'), link('../', 'Index'),
       i + 1 < pages.length && link('../' + (i + 2) + '/', 'Next')
     ].filter(Boolean).join(' · ') + '</nav>';
-    const guide = shared.size ? '<details><summary>Reading shared provenance</summary><p>Merge the linked JSON fields with the record fields, combining the properties of source. If the JSON supplies an addressBase, prepend it to the two address fragments in address and subject.address.</p></details>' : '';
+    const guide = shared.size ? '<details><summary>Reading shared provenance</summary><p>Combine the properties in <code>fields</code> with this record’s fields, including those inside <code>source</code>. When the linked JSON supplies <code>addressBase</code>, add it before the fragments in <code>address</code> and <code>subject.address</code> to read their full identifiers.</p></details>' : '';
     const body = '<p>Page ' + (i + 1) + ' of ' + pages.length + ' · ' + countLabel + '</p>' + guide + nav + page.rows.join('') + nav;
     const pageDir = path.join(sectionDir, String(i + 1));
     await mkdir(pageDir);
