@@ -101,8 +101,8 @@
     "license": "AGPL-3.0-only",
     "license_status": "declared",
     "correction_target": "The-Interdependency/a0:archive/docs/chapter-6.md",
-    "status": "historical research instrument",
-    "summary": "Preserved historical documentation of a0 as the codebase, a0p as the public instrument, and persistent agent structure distinct from interchangeable model providers."
+    "status": "archived research instrument",
+    "summary": "Historical A0 research-instrument chapter, preserved by its source owner under archive/. The current successor is described in the A0 repository README."
   },
   {
     "number": 7,

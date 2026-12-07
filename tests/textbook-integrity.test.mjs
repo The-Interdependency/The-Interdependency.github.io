@@ -61,6 +61,7 @@ test('distributed textbook manifest and generated data preserve chapters zero th
     }
   }
 
+  assert.equal(textbook.chapters[6].status, 'archived research instrument');
   assert.equal(textbook.chapters[7].status, 'theory under development');
   assert.equal(textbook.chapters[1].license, 'hmmm');
   assert.equal(textbook.chapters[1].license_status, 'human-review-required');

@@ -26,7 +26,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const journalPath = 'src/_data/builder.json';
-const allowedFields = new Set(['id', 'date', 'time', 'model', 'model_unavailable_reason', 'body', 'title', 'author', 'correction_of']);
+const allowedFields = new Set(['id', 'date', 'time', 'model', 'body', 'title', 'author', 'correction_of', 'model_unavailable_reason', 'requested_model']);
 const genericModelLabels = new Set(['ai', 'builder', 'openai', 'codex', 'chatgpt', 'claude']);
 
 function requireText(entry, key) {
@@ -46,15 +46,9 @@ function validateTime(time) {
   );
 }
 
-function validateModel(entry) {
-  const { model } = entry;
+function validateModel(model) {
   requireText({ model }, 'model');
   assert.ok(!genericModelLabels.has(model.trim().toLowerCase()), 'model must be the exact runtime model, not a generic provider or agent label');
-  if (model === 'unavailable') {
-    requireText(entry, 'model_unavailable_reason');
-  } else {
-    assert.ok(!('model_unavailable_reason' in entry), 'only an unavailable model may have an unavailable reason');
-  }
 }
 
 export function validateHistory(previous, current) {
@@ -78,7 +72,7 @@ export function validateHistory(previous, current) {
     validateDate(entry.date);
 
     if ('time' in entry) validateTime(entry.time);
-    if ('model' in entry || 'model_unavailable_reason' in entry) validateModel(entry);
+    if ('model' in entry) validateModel(entry.model);
     if ('title' in entry) requireText(entry, 'title');
     if ('author' in entry) requireText(entry, 'author');
     if ('correction_of' in entry) {
@@ -90,7 +84,10 @@ export function validateHistory(previous, current) {
       requireText(entry, 'time');
       validateTime(entry.time);
       requireText(entry, 'model');
-      validateModel(entry);
+      validateModel(entry.model);
+      if (entry.model === 'unavailable') requireText(entry, 'model_unavailable_reason');
+      else assert.ok(!('model_unavailable_reason' in entry), 'exact model cannot have an unavailable reason');
+      if ('requested_model' in entry) requireText(entry, 'requested_model');
     }
 
     ids.add(entry.id);
