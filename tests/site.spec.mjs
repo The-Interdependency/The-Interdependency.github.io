@@ -80,6 +80,10 @@ test('landing links to About me with the preserved narrative and into the Way', 
   await expect(page.locator('.awakening-splash')).toBeVisible();
   await expect(page.locator('h1')).toHaveText('The interdependent way:');
   await expect(page.locator('.landing-statement')).toHaveText('a tensored approach to social constructs designed to elicit maximal wealth from sustainable technology implementated in globally interconnected markets');
+  const recall = page.getByRole('link', { name: 'The Great Recall', exact: true });
+  await expect(recall).toBeVisible();
+  await expect(recall).toHaveAttribute('href', 'https://thegreatrecall.org/');
+  await expect(page.locator('p').filter({ has: recall })).toHaveText(/I wholeheartedly support The Great Recall as a step in the right direction\.\s*— Erin Patrick Spencer/);
   await expect(page.locator('.copy-button')).toHaveCount(0);
   await page.locator('main').getByRole('link', { name: 'About me', exact: true }).click();
   await expect(page).toHaveURL(/\/about-me\/$/);

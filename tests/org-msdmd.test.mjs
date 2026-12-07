@@ -215,3 +215,71 @@ test('static reader exposes every record, independent pages and complete oversiz
   assert.equal(map.repositories[0].collection.readerPath, undefined);
   await assert.rejects(html('index.html'), { code: 'ENOENT' });
 });
+
+test('shared provenance reconstructs each source occurrence of the same native value', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'msdmd-provenance-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const facts = ['first', 'second', 'third', 'fourth'].map((id, index) => {
+    const record = fact(id, { literal: '<same> & "é"', flags: [false, null] });
+    record.source = {
+      file: index === 2 ? 'other.md' : 'notes.md',
+      location: { start_line: index + 1, pointer: '/lines/' + index },
+      revision: pin,
+      content_sha256: (index === 2 ? 'b' : 'c').repeat(64),
+      repository: 'The-Interdependency/alpha'
+    };
+    record.extraction = { implementation_sha256: 'd'.repeat(64), configuration_sha256: 'e'.repeat(64) };
+    const base = 'msdmd://alpha@snapshot%3A' + pin + '/' + record.source.file;
+    record.address = base + '#subject/' + id + '/fact';
+    record.subject.address = (index === 3 ? 'msdmd://other' : base) + '#subject/' + id;
+    record.native.id = id;
+    record.extension = { occurrence: index };
+    return record;
+  });
+  const item = { name: 'alpha', slug: 'alpha', headSha: pin, collectionStatus: 'ok', collectionSha256: '1'.repeat(64), collection: versionTwo(facts) };
+  await publishMetadataPages([item], buildOrgMap([item]), dir);
+  const pageDir = path.join(dir, 'projects/alpha/metadata/facts/1');
+  const html = await readFile(path.join(pageDir, 'index.html'), 'utf8');
+  const sharedLinks = [];
+  const entities = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+  const readJson = text => JSON.parse(text.replace(/&(?:amp|lt|gt|quot|#39);/g, entity => entities[entity]));
+  for (const [index, expected] of facts.entries()) {
+    const article = html.match(new RegExp('<article id="r-' + (index + 1) + '"[^>]*>([\\s\\S]*?)</article>'))?.[1];
+    assert.ok(article, 'Missing occurrence ' + expected.native.id);
+    assert.ok(article.includes('/blob/' + pin + '/' + expected.source.file + '#L' + expected.source.location.start_line));
+    const [value, metadata] = [...article.matchAll(/<pre>([\s\S]*?)<\/pre>/g)].map(match => readJson(match[1]));
+    const sharedHref = article.match(/href="([^"]+\.json)"/)?.[1];
+    sharedLinks.push(sharedHref);
+    const shared = sharedHref ? JSON.parse(await readFile(path.resolve(pageDir, sharedHref), 'utf8')) : {};
+    const fixed = shared.fields ?? {};
+    if (index < 2) {
+      assert.ok(shared.addressBase, 'Repeated source address bases should be stored once');
+      assert.deepEqual(fixed.extraction, expected.extraction);
+      assert.equal(Object.hasOwn(metadata, 'extraction'), false);
+    }
+    if (shared.addressBase) {
+      metadata.address = shared.addressBase + metadata.address;
+      metadata.subject.address = shared.addressBase + metadata.subject.address;
+    }
+    assert.deepEqual({
+      ...fixed, ...metadata,
+      source: { ...fixed.source, ...metadata.source }, native: { ...metadata.native, value }
+    }, expected);
+  }
+  assert.ok(sharedLinks[0], 'Identical provenance should be stored once');
+  assert.equal(sharedLinks[1], sharedLinks[0]);
+});
+
+test('existing byte-paginated bookmarks still reach the same record after HTML compaction', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'msdmd-bookmarks-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const facts = Array.from({ length: 6 }, (_, index) => fact('quoted-' + index, '"'.repeat(1850)));
+  const item = { name: 'alpha', slug: 'alpha', headSha: pin, collectionStatus: 'ok', collectionSha256: '1'.repeat(64), collection: versionTwo(facts) };
+  await publishMetadataPages([item], buildOrgMap([item]), dir);
+  const recordPages = path.join(dir, 'projects/alpha/metadata/facts');
+  const first = await readFile(path.join(recordPages, '1/index.html'), 'utf8');
+  const second = await readFile(path.join(recordPages, '2/index.html'), 'utf8');
+  assert.match(first, /<article id="r-4"/);
+  assert.doesNotMatch(first, /<article id="r-5"/);
+  assert.match(second, /<article id="r-5"/);
+});
