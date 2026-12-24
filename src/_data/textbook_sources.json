@@ -110,13 +110,13 @@
     "slug": "chapter-seven",
     "title": "The Echo",
     "repository": "The-Interdependency/zfae",
-    "path": "docs/chapter-7.md",
+    "path": "archive/docs/chapter-7.md",
     "branch": "main",
     "expected_title_match": "substring plus declared Chapter 7 heading",
     "license": "CC-BY-SA-4.0",
     "license_status": "declared",
-    "correction_target": "The-Interdependency/zfae:docs/chapter-7.md",
+    "correction_target": "The-Interdependency/zfae:archive/docs/chapter-7.md",
     "status": "theory under development",
-    "summary": "Zeta Function Alpha Echo as an emergent event claim, explicitly bounded as theory with a falsifiable prediction."
+    "summary": "Historical Zeta Function Alpha Echo chapter, preserved by its source owner under archive/. The emergent event claim remains explicitly bounded as theory with a falsifiable prediction."
   }
 ]
